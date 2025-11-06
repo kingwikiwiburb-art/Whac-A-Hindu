@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Whac-A-Mole — Mytiske Skapninger</title>
+<style>
+  :root{
+    --bg:#0f172a;
+    --card:#0b1220;
+    --accent:#fbbf24;
+    --muted:#9aa4b2;
+  }
+  body{
+    margin:0;
+    font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    background: linear-gradient(180deg,#071028 0%, #0b1730 100%);
+    color:#e6eef6;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    min-height:100vh;
+    padding:20px;
+  }
+  .container{
+    width:920px;
+    max-width:100%;
+    background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+    border-radius:12px;
+    box-shadow:0 10px 30px rgba(2,6,23,0.7);
+    padding:20px;
+  }
+  header{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    margin-bottom:14px;
+  }
+  h1{font-size:20px;margin:0}
+  .stats{display:flex;gap:12px;align-items:center}
+  .stat{
+    background:rgba(255,255,255,0.03);
+    padding:8px 12px;border-radius:8px;font-size:14px;
+  }
+  .board{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    gap:12px;
+    padding:12px;
+    background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.005));
+    border-radius:10px;
+  }
+  .hole{
+    background:linear-gradient(180deg,#071428,#081025);
+    height:120px;border-radius:10px;position:relative;
+    display:flex;align-items:flex-end;justify-content:center;
+    overflow:visible;
+    border:1px solid rgba(255,255,255,0.03);
+  }
+  .mole{
+    position:relative;
+    transform:translateY(100%);
+    transition:transform 150ms ease;
+    cursor:pointer;
+    user-select:none;
+    text-align:center;
+    width:86%;
+    margin-bottom:-6px;
+  }
+  .mole.up{ transform:translateY(0%); }
+  .mole .face{
+    font-size:34px;
+    display:block;
+    line-height:1;
+  }
+  .mole .label{
+    font-size:12px;color:var(--muted);
+    display:block;margin-top:6px;
+  }
+  footer{
+    margin-top:12px;display:flex;gap:10px;align-items:center;justify-content:space-between;
+  }
+  button{
+    background:var(--accent);border:0;padding:8px 12px;border-radius:8px;font-weight:600;color:#07203a;
+    cursor:pointer;
+  }
+  .controls{display:flex;gap:8px}
+  .message{font-size:14px;color:var(--muted)}
+  /* small screens */
+  @media(max-width:520px){
+    .hole{height:92px}
+    .mole .face{font-size:28px}
+  }
+</style>
+</head>
+<body>
+  <div class="container" role="application" aria-label="Whac A Mole — mytiske skapninger">
+    <header>
+      <h1>Whac-A-Mole — Mytiske Skapninger</h1>
+      <div class="stats" aria-hidden="false">
+        <div class="stat">Poeng: <span id="score">0</span></div>
+        <div class="stat">Tid igjen: <span id="time">60</span>s</div>
+        <div class="stat">Fant: <span id="hits">0</span></div>
+      </div>
+    </header>
+
+    <div class="board" id="board" aria-live="polite" aria-atomic="true">
+      <!-- 9 hull -->
+      <div class="hole" data-index="0"></div>
+      <div class="hole" data-index="1"></div>
+      <div class="hole" data-index="2"></div>
+      <div class="hole" data-index="3"></div>
+      <div class="hole" data-index="4"></div>
+      <div class="hole" data-index="5"></div>
+      <div class="hole" data-index="6"></div>
+      <div class="hole" data-index="7"></div>
+      <div class="hole" data-index="8"></div>
+    </div>
+
+    <footer>
+      <div class="controls">
+        <button id="startBtn">Start Spill</button>
+        <button id="stopBtn" disabled>Stopp</button>
+        <button id="resetBtn">Nullstill</button>
+      </div>
+      <div class="message" id="message">Treff skapningene for poeng. Elder er sjelden, gir +5.</div>
+    </footer>
+  </div>
+
+<script>
+/*
+  Whac-A-Mole — Mytiske Skapninger
+  - "Vishnu-type": 1 poeng (vanlig)
+  - "Shiva-type": 2 poeng (mindre vanlig)
+  - "Elder": 5 poeng (sjelden)
+  - Elder har lavere sjanse til å dukke opp.
+*/
+
+const holes = Array.from(document.querySelectorAll('.hole'));
+const scoreEl = document.getElementById('score');
+const timeEl = document.getElementById('time');
+const hitsEl = document.getElementById('hits');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const resetBtn = document.getElementById('resetBtn');
+const message = document.getElementById('message');
+
+let score = 0;
+let hits = 0;
+let timeLeft = 60;
+let gameInterval = null;
+let spawnInterval = null;
+let running = false;
+
+// Define types with probabilities
+// We'll use weighted random: weights sum to 100
+const types = [
+  { name: 'Vishnu-type', emoji: '🪷', points: 1, weight: 60 },  // vanlig
+  { name: 'Shiva-type', emoji: '🔱', points: 2, weight: 30 },   // mindre vanlig
+  { name: 'Elder', emoji: '🌟', points: 5, weight: 10 }         // sjelden
+];
+
+function weightedPick(items) {
+  const sum = items.reduce((s,i)=>s+i.weight,0);
+  let r = Math.random()*sum;
+  for (const it of items) {
+    if (r < it.weight) return it;
+    r -= it.weight;
+  }
+  return items[items.length-1];
+}
+
+function createMole(type){
+  const mole = document.createElement('div');
+  mole.className = 'mole';
+  mole.tabIndex = 0;
+  mole.setAttribute('role','button');
+  mole.setAttribute('aria-label', type.name + ' - ' + type.points + ' poeng');
+  mole.innerHTML = `
+    <span class="face">${type.emoji}</span>
+    <span class="label">${type.name} (+${type.points})</span>
+  `;
+  mole.dataset.points = type.points;
+  mole.dataset.typeName = type.name;
+  return mole;
+}
+
+function popUpRandom(){
+  // choose a hole that isn't occupied
+  const freeHoles = holes.filter(h => !h.querySelector('.mole'));
+  if(freeHoles.length === 0) return;
+  const hole = freeHoles[Math.floor(Math.random()*freeHoles.length)];
+  const type = weightedPick(types);
+  const mole = createMole(type);
+  hole.appendChild(mole);
+
+  // force reflow then add class to animate
+  requestAnimationFrame(()=> mole.classList.add('up'));
+
+  // mole visible time depends on type (elder lingers slightly less)
+  const visibleMs = type.name === 'Elder' ? 900 : (type.name === 'Shiva-type' ? 1100 : 1300);
+
+  // click handler
+  function whack(e){
+    if(!running) return;
+    // prevent double counting
+    if(mole.classList.contains('hit')) return;
+    mole.classList.add('hit');
+    const pts = Number(mole.dataset.points || 0);
+    score += pts;
+    hits += 1;
+    scoreEl.textContent = score;
+    hitsEl.textContent = hits;
+    // small pop animation
+    mole.style.transform = 'translateY(-10%) scale(0.95)';
+    setTimeout(()=> {
+      // remove mole
+      try { hole.removeChild(mole); } catch(e){}
+    }, 120);
+  }
+
+  mole.addEventListener('click', whack);
+  mole.addEventListener('keydown', function(e){
+    if(e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      whack(e);
+    }
+  });
+
+  // remove after visibleMs
+  setTimeout(()=> {
+    // if still there and not hit, slide back down and remove
+    if(hole.contains(mole)){
+      mole.classList.remove('up');
+      setTimeout(()=> {
+        if(hole.contains(mole)) {
+          try { hole.removeChild(mole); } catch(e){}
+        }
+      }, 180);
+    }
+  }, visibleMs);
+}
+
+function startGame(){
+  if(running) return;
+  running = true;
+  startBtn.disabled = true;
+  stopBtn.disabled = false;
+  resetBtn.disabled = true;
+  message.textContent = 'Spillet er i gang — lykke til!';
+
+  // reset stats if starting fresh
+  if(timeLeft === 60 && score === 0 && hits === 0){
+    // fresh start
+  }
+
+  // spawn faster as time goes on? We'll do a base spawn with slight randomness
+  spawnInterval = setInterval(()=>{
+    // spawn between 1 and 3 moles per tick (1 most likely)
+    const spawns = Math.random() < 0.12 ? 3 : (Math.random() < 0.28 ? 2 : 1);
+    for(let i=0;i<spawns;i++){
+      popUpRandom();
+    }
+  }, 700);
+
+  gameInterval = setInterval(()=>{
+    timeLeft -= 1;
+    timeEl.textContent = timeLeft;
+    if(timeLeft <= 0){
+      endGame();
+    }
+  }, 1000);
+}
+
+function stopGame(){
+  if(!running) return;
+  running = false;
+  startBtn.disabled = false;
+  stopBtn.disabled = true;
+  resetBtn.disabled = false;
+  message.textContent = 'Spillet er satt på pause.';
+  clearInterval(spawnInterval);
+  clearInterval(gameInterval);
+  spawnInterval = null;
+  gameInterval = null;
+}
+
+function endGame(){
+  stopGame();
+  // remove remaining moles
+  holes.forEach(h=>{
+    const m = h.querySelector('.mole');
+    if(m) h.removeChild(m);
+  });
+  message.textContent = `TID! Spill ferdig — poeng: ${score}, treff: ${hits}. Trykk "Start" for ny runde.`;
+  // allow reset
+  resetBtn.disabled = false;
+}
+
+function resetGame(){
+  stopGame();
+  score = 0;
+  hits = 0;
+  timeLeft = 60;
+  scoreEl.textContent = score;
+  hitsEl.textContent = hits;
+  timeEl.textContent = timeLeft;
+  message.textContent = 'Spillet er nullstilt. Trykk Start for å spille.';
+}
+
+startBtn.addEventListener('click', ()=> {
+  // if we're at end of previous game, fully reset values
+  if(timeLeft <= 0){
+    score = 0; hits = 0; timeLeft = 60;
+    scoreEl.textContent = score;
+    hitsEl.textContent = hits;
+    timeEl.textContent = timeLeft;
+  }
+  startGame();
+});
+stopBtn.addEventListener('click', stopGame);
+resetBtn.addEventListener('click', resetGame);
+
+// keyboard accessibility: allow pressing S to start/pause
+document.addEventListener('keydown', (e)=>{
+  if(e.key.toLowerCase() === 's'){
+    if(running) stopGame(); else startGame();
+  }
+});
+
+// initial text
+message.textContent = 'Trykk "Start Spill" eller trykk S. Treff skapningene for poeng.';
+
+// optional: small autoplay demo spawn to show UI (disabled in production)
+// setInterval(()=>{ if(!running) { /* optionally show idle animation */ } }, 2000);
+
+</script>
+</body>
+</html>
